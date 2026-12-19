@@ -1,0 +1,14 @@
+[package]
+name = "mynah"
+version = "0.1.0"
+edition = "2021"
+
+[[bin]]
+name = "bar"
+path = "src/main.rs"
+
+[dependencies]
+rustix = { version = "1.0.0", features = ["fs", "mm", "shm"] }
+wayland-client = { git = "https://github.com/Smithay/wayland-rs.git" }
+wayland-protocols = { git = "https://github.com/Smithay/wayland-rs.git", features = ["client", "staging"] }
+wayland-protocols-wlr = { git = "https://github.com/Smithay/wayland-rs.git", features = ["client"] }
