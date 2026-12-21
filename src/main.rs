@@ -220,7 +220,7 @@ fn render_root(state: &mut State, (width, height): (u32, u32)) {
     );
     render_palette(&state.ui_surface, state, (palette::WIDTH, palette::HEIGHT));
 
-    state.ui_subsurface.set_position((width - palette::WIDTH) as i32 / 2, ((height - palette::HEIGHT) as i32 / 2) + palette::OFFSET);
+    state.ui_subsurface.set_position((width - palette::WIDTH) as i32 / 2, palette::OFFSET);
 
     state.ui_surface.commit();
     state.base_surface.commit();
@@ -252,7 +252,7 @@ fn init() {
         &base_surface,
         None,
         Layer::Top,
-        "mynah:backdrop",
+        "mynah",
         &queue_handle,
         Data,
     );
