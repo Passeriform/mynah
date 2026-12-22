@@ -1,0 +1,31 @@
+{
+    "version": "0.2.0",
+    "configurations": [
+
+        {
+            "name": "Debug executable 'mynah'",
+            "type": "lldb",
+            "request": "launch",
+            "cargo": {
+                "args": [
+                    "run"
+                ]
+            },
+            "args": [],
+            "terminal": "console",
+            "internalConsoleOptions": "openOnSessionStart"
+        },
+        {
+            "name": "Debug unit tests in executable 'bar'",
+            "type": "lldb",
+            "request": "launch",
+            "cargo": {
+                "args": [
+                    "test"
+                ]
+            },
+            "terminal": "console",
+            "internalConsoleOptions": "openOnSessionStart"
+        }
+    ]
+}

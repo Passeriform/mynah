@@ -44,10 +44,12 @@
             deadnix
             nil
             nixd
+            lldb
           ]);
 
         shellHook = ''
           export VSCODE_PROFILE="${profile}";
+          export RUSTC_ETC="${fenix.packages.${system}.stable.rustc}/lib/rustlib/etc"
         '';
       };
     });
