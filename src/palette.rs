@@ -1,4 +1,4 @@
-use std::slice;
+use std::{ops::RangeBounds, slice};
 
 pub const WIDTH: u32 = 600;
 pub const HEIGHT: u32 = 800;
@@ -6,53 +6,31 @@ pub const OFFSET: i32 = 100;
 // TODO: Convert to splits and percents
 
 trait Drawable<'a, T: 'a>: Iterator<Item = &'a mut [T]> + Sized {
-    // NOTE: This should only be internally accessible when making a struct out of the trait.
-    fn slice(self, row_range: (usize, usize), col_range: (usize, usize)) -> impl Iterator<Item = &'a mut [T]> {
-        let (row_start, row_end) = row_range;
-        let (col_start, col_end) = col_range;
+    fn slice<R: RangeBounds<usize>>(self, col_range: R, row_range: R) -> impl Iterator<Item = &'a mut [T]> {
         self.enumerate().filter_map(move |(row_idx, row)| {
-            if row_idx < row_start || row_idx >= row_end { return None }
-            row.get_mut(col_start..col_end)
+            if !row_range.contains(&row_idx) {
+                return None;
+            }
+
+            row.get_mut((col_range.start_bound().cloned(), col_range.end_bound().cloned()))
         })
     }
 
-    fn truncate(self, ends: (usize, usize), (width, height): (usize, usize),) -> impl Iterator<Item = &'a mut [T]> {
-        let (col_end, row_end) = ends;
-
-        if col_end > width || row_end > height {
-            panic!("Failed to truncate. Ends longer than bounds.")
-        }
-
-        self.slice((0, row_end), (0, col_end))
+    fn pad(self, thickness: usize, (width, height): (usize, usize)) -> impl Iterator<Item = &'a mut [T]> {
+        self.slice(thickness..width - thickness, thickness..height - thickness)
     }
 
-    fn pad(
-        self,
-        thickness: usize,
-        (width, height): (usize, usize),
-    ) -> impl Iterator<Item = &'a mut [T]> {
-        self.slice((thickness, height - thickness), (thickness, width - thickness))
-    }
-
-    fn round_corners(
-        self,
-        radius: usize,
-        (width, height): (usize, usize),
-    ) -> impl Iterator<Item = &'a mut [T]> {
-        self.enumerate()
-            .filter_map(move |(row_idx, row): (usize, &'a mut [T])| {
-                if radius <= 0 {
+    fn round_corners(self, radius: usize, (width, height): (usize, usize)) -> impl Iterator<Item = &'a mut [T]> {
+        self.enumerate().filter_map(move |(row_idx, row): (usize, &'a mut [T])| {
+            if radius == 0 {
                     return Some(row);
                 }
+
                 if row_idx >= radius && row_idx <= height - radius {
                     return Some(row);
                 }
 
-                let idx_offset = if row_idx < radius {
-                    row_idx
-                } else {
-                    height - row_idx - 1
-                };
+            let idx_offset = if row_idx < radius { row_idx } else { height - row_idx - 1 };
                 let start = radius - (idx_offset * (2 * radius - idx_offset)).isqrt();
                 let end = width - start;
                 row.get_mut(start..end)
@@ -88,7 +66,7 @@ pub fn draw_textbox<'a, I: Iterator<Item = &'a mut [u32]>, F: Fn() -> I>(init: F
     let caret_width: usize = 2;
     init()
         .pad(container_padding + content_padding, (width, height))
-        .truncate((caret_width, cursor_height), (cursor_width, cursor_height))
+        .slice(0..caret_width, 0..cursor_height)
         .for_each(|span| span.fill(0xFFFF_FFFF));
 }
 
