@@ -31,7 +31,6 @@
         "clippy"
         "rust-src"
         "rustc"
-        "rustfmt"
         "rust-analyzer"
       ];
     in {

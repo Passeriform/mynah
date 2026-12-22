@@ -71,11 +71,7 @@ impl Dispatch<zwlr_layer_surface_v1::ZwlrLayerSurfaceV1, State> for Data {
         _: &QueueHandle<State>,
     ) {
         match event {
-            zwlr_layer_surface_v1::Event::Configure {
-                serial,
-                width,
-                height,
-            } => {
+            zwlr_layer_surface_v1::Event::Configure { serial, width, height } => {
                 layer_surface.ack_configure(serial);
                 render_root(state, (width, height));
             }
@@ -128,11 +124,8 @@ impl Dispatch<wl_keyboard::WlKeyboard, State> for Data {
                     state.running = false;
                 }
             }
-            wl_keyboard::Event::Leave { surface, .. } => {
-                if surface == state.base_surface || surface == state.ui_surface {
-                    state.kbd_focus_lost = true;
-                }
-                // state.running = false;
+            wl_keyboard::Event::Leave { surface, .. } if surface == state.base_surface || surface == state.ui_surface => {
+                state.kbd_focus_lost = true;
             }
             _ => {}
         }
@@ -151,11 +144,7 @@ impl Dispatch<wl_pointer::WlPointer, State> for Data {
     }
 }
 
-fn render_palette(
-    surface: &WlSurface,
-    state: &State,
-    (width, height): (u32, u32),
-) {
+fn render_palette(surface: &WlSurface, state: &State, (width, height): (u32, u32)) {
     let owned_fd = memfd_create(c"mynah-palette", MemfdFlags::CLOEXEC)
         .expect("Failed to create in-memory file");
     ftruncate(&owned_fd, (width * height * 4) as u64).expect("Failed to truncate memfd");
@@ -200,10 +189,7 @@ fn render_backdrop(
     state: &State,
     (width, height): (u32, u32),
 ) {
-    let buffer =
-        state
-            .spb_manager
-            .create_u32_rgba_buffer(0, 0, 0, 0, &state.queue_handle, NoopIgnore);
+    let buffer = state.spb_manager.create_u32_rgba_buffer(0, 0, 0, 0, &state.queue_handle, NoopIgnore);
     viewport.set_destination(width as i32, height as i32);
     surface.attach(Some(&buffer), 0, 0);
     surface.damage_buffer(0, 0, 1, 1);
@@ -212,12 +198,7 @@ fn render_backdrop(
 fn render_root(state: &mut State, (width, height): (u32, u32)) {
     state.layer_surface.set_size(width, height);
 
-    render_backdrop(
-        &state.base_surface,
-        &state.base_viewport,
-        state,
-        (width, height),
-    );
+    render_backdrop(&state.base_surface, &state.base_viewport, state, (width, height));
     render_palette(&state.ui_surface, state, (palette::WIDTH, palette::HEIGHT));
 
     state.ui_subsurface.set_position((width - palette::WIDTH) as i32 / 2, palette::OFFSET);
