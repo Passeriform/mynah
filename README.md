@@ -250,8 +250,51 @@ Summing up,
 
 > [!NOTE] While working on this, I found myself stuck at finding the word for the region enclosed within two concentric circles. After 4 hours I found it randomly on a Google image search. Its Annulus. Thank you very much.
 
-### Overdraw Bug
+## Overdraw Bug
 
 After writing this out for hours I could not figure out this bug where my second element in the buffer (which has an offset was not rendering fully). Turns out I just need to read the code that I've written sometimes. I was creating mutable chunks based on element-desired `height` passed from the caller and then calling `skip(offset)` on the resulting chunks to skip rows. Turns out I was using the same height as a limiter on the actual iterator as well. So the iterator would go from `offset` to `height` instead of `height + offset`. This required a change in how I was creating the buffer. So now, buffer is a first class parameter in the construction of the iterator itself while also skipping those parts for further functions down the chain.
 
 This is also an elegant solution, because offset becomes a property of buffer initialization directly instead of being tied to configuration of the pipeline.
+
+## First Refactor (What is Love. Baby You're Hurting Me Ow Ow Ow)
+
+Its bittersweet. As much as I like a WYSIWYG draw loop, I have to admit, this shit will make zero sense if I take a month off of this project. So in the spirit of the holidays, I've decided to do a little itsy bitsy refactor.
+
+I still will hold my hand on the limitation. So only abstracting what is understandably a proper logical encapsulation.
+
+A bit higher into that logical space, the breakdown looks something similar to this:
+
+    1. Create iterator from raw pointer
+    2. Slice the iterator only for the element
+    3. Reduce it further for each layer of the element
+    4. Pick pixels to draw
+    5. Draw on pixels
+
+Holistically, only step 3 & 4 are actually the juicy bits in this loop. Everything around it is what **needs** to be done for these steps to remain "pure".
+
+Additionally, since the pointer is actually created in step 1, every layer in step 3 demands a new iterator over it (since layers can be overlapping).
+
+So ideally the control of demanding for an iterator should be with step 3.
+
+Updating the flow with this mental model:
+
+    1. Request new iterator for layer
+    2. Slice the iterator for the element + layer
+    3. Pick pixels to draw in the layer
+    4. Draw on pixels
+
+For requesting a new iterator, the main arguments required are element offset (should be kept on top-level of the pipeline) and element dimensions (can be either top-level or element-level).
+
+It'd also be really nice if I could configure how much offset to reserve for a particular instance of an element (regardless of how many times the internal layers request it).
+
+I'm an avid functional Kool-Aid drinker. I see an opportunity to spasm about currying, I take it.
+
+### Ze Plan (Functional Abstraction on Imperative Operations)
+
+I can prepare a closure with configurable values for offset and dimensions and pass that as sort of an `init` function for internal layers to call whenever they want to create the new iterator. The configuration for offset and dimensions can still sit on top-level but it'll be used when `init` closure is actually called.
+
+Rust has `Fn` as its first-class function as a trait. So I can convert my element renders into generic which expects an `init` argument which will be a closure that implements `Fn` and returns me the iterator required.
+
+The main challenge here is to never allocate anything. So everything here is going to be "cached" operations on iterator, or rather a prepared chain of methods already pre-called within the `init` method.
+
+With this, the elements can also get rid of additional `offset` that was being passed into them, which really should be the concern of the top-level caller as the "positioner" rather than element (It's my opinion. My opinion is correct).
