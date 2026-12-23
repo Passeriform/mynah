@@ -6,6 +6,9 @@
         "deadnix",
         "fenix",
         "ftruncate",
+        "Keymap",
+        "Keysym",
+        "libxkbcommon",
         "lldb",
         "memfd",
         "mmap",
@@ -20,6 +23,7 @@
         "statix",
         "Subcompositor",
         "Viewporter",
+        "xkbcommon",
         "Xrgb",
         "zwlr"
     ]

@@ -1,6 +1,6 @@
 pub mod palette;
 
-use std::{os::fd::AsFd, ptr::null_mut};
+use std::{mem, os::fd::AsFd, ptr::null_mut};
 
 use rustix::{
     fs::{ftruncate, memfd_create, MemfdFlags},
@@ -26,6 +26,7 @@ use wayland_protocols_wlr::layer_shell::v1::client::{
     zwlr_layer_shell_v1::{Layer, ZwlrLayerShellV1},
     zwlr_layer_surface_v1::{self, Anchor, KeyboardInteractivity, ZwlrLayerSurfaceV1},
 };
+use xkbcommon::xkb;
 
 const ESC_KEY: u32 = 1;
 
@@ -40,6 +41,9 @@ struct State {
     base_viewport: WpViewport,
     ui_surface: WlSurface,
     ui_subsurface: WlSubsurface,
+    search_text: String,
+    xkb_context: xkb::Context,
+    xkb_state: Option<xkb::State>,
     spb_manager: WpSinglePixelBufferManagerV1,
     shared_memory: WlShm,
     queue_handle: QueueHandle<State>,
@@ -114,14 +118,60 @@ impl Dispatch<wl_keyboard::WlKeyboard, State> for Data {
         _: &QueueHandle<State>,
     ) {
         match event {
+            wl_keyboard::Event::Keymap { format, fd, size } => {
+                if format == wl_keyboard::KeymapFormat::XkbV1 {
+                    let keymap = unsafe {
+                        xkb::Keymap::new_from_fd(
+                            &state.xkb_context,
+                            fd,
+                            size as usize,
+                            xkb::KEYMAP_FORMAT_TEXT_V1,
+                            xkb::KEYMAP_COMPILE_NO_FLAGS,
+                        )
+                    }.expect("Failed to compile XKB keymap").expect("Keymap was None");
+
+                    state.xkb_state = Some(xkb::State::new(&keymap));
+                }
+            }
             wl_keyboard::Event::Enter { surface, .. } => {
                 if surface == state.base_surface || surface == state.ui_surface {
                     state.kbd_focus_lost = false;
                 }
             }
-            wl_keyboard::Event::Key { key, .. } => {
+            wl_keyboard::Event::Modifiers { mods_depressed, mods_latched, mods_locked, group, .. } => {
+                if let Some(xkb_state) = &mut state.xkb_state {
+                    xkb_state.update_mask(mods_depressed, mods_latched, mods_locked, 0, 0, group);
+                }
+            }
+            wl_keyboard::Event::Key { key, state: key_state, .. } => {
                 if key == ESC_KEY {
                     state.running = false;
+                    return;
+                }
+
+                // TODO: Remove after debouncing repeat keys
+                if key_state != wl_keyboard::KeyState::Pressed {
+                    return;
+                }
+
+                if let Some(xkb_state) = &state.xkb_state {
+                    let keycode = xkb::Keycode::new(key + 8);
+                    let key_sym = xkb_state.key_get_one_sym(keycode);
+
+                    match key_sym {
+                        xkb::Keysym::BackSpace => {
+                            state.search_text.pop();
+                        }
+                        xkb::Keysym::Return | xkb::Keysym::KP_Enter => {
+                            // TODO: No-op for search. Run the selected command.
+                        }
+                        _ => {
+                            let utf8 = xkb_state.key_get_utf8(keycode);
+                            if !utf8.is_empty() && !utf8.chars().all(|c| c.is_control()) {
+                                state.search_text.push_str(&utf8);
+                            }
+                        }
+                    }
                 }
             }
             wl_keyboard::Event::Leave { surface, .. } if surface == state.base_surface || surface == state.ui_surface => {
@@ -268,6 +318,9 @@ fn init() {
         base_viewport,
         ui_surface,
         ui_subsurface,
+        xkb_context: xkb::Context::new(xkb::CONTEXT_NO_FLAGS),
+        xkb_state: None,
+        search_text: String::new(),
         spb_manager,
         shared_memory,
         queue_handle,
@@ -280,7 +333,7 @@ fn init() {
             .blocking_dispatch(&mut state)
             .expect("Failed to send dispatch message to event queue");
 
-        if std::mem::take(&mut state.kbd_focus_lost) {
+        if mem::take(&mut state.kbd_focus_lost) {
             state.running = false;
         }
     }

@@ -44,6 +44,7 @@
             nil
             nixd
             lldb
+            libxkbcommon
           ]);
 
         shellHook = ''
