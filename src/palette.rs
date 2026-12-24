@@ -1,9 +1,15 @@
-use std::{ops::RangeBounds, slice};
+use std::{iter, ops::RangeBounds, slice, sync::{Arc, LazyLock}};
+
+use cosmic_text::{Attrs, Buffer, Color, Family, FontSystem, Metrics, Shaping, SwashCache, fontdb::Source};
 
 pub const WIDTH: u32 = 600;
 pub const HEIGHT: u32 = 800;
 pub const OFFSET: i32 = 100;
-// TODO: Convert to splits and percents
+
+const FONT_LINE_HEIGHT_SCALE: f32 = 1.249;
+
+static mut FONT_SYSTEM: LazyLock<FontSystem> = LazyLock::new(|| FontSystem::new_with_fonts(iter::once(Source::Binary(Arc::new(include_bytes!("../assets/IosevkaNerdFont-Medium.ttf"))))));
+static mut SWASH_CACHE: LazyLock<SwashCache> = LazyLock::new(|| SwashCache::new());
 
 trait Drawable<'a, T: 'a>: Iterator<Item = &'a mut [T]> + Sized {
     fn slice<R: RangeBounds<usize>>(self, col_range: R, row_range: R) -> impl Iterator<Item = &'a mut [T]> {
@@ -20,6 +26,7 @@ trait Drawable<'a, T: 'a>: Iterator<Item = &'a mut [T]> + Sized {
         self.slice(thickness..width - thickness, thickness..height - thickness)
     }
 
+    // TODO: Alias rounded corners with alpha mixing
     fn round_corners(self, radius: usize, (width, height): (usize, usize)) -> impl Iterator<Item = &'a mut [T]> {
         self.enumerate().filter_map(move |(row_idx, row): (usize, &'a mut [T])| {
             if radius == 0 {
@@ -36,6 +43,48 @@ trait Drawable<'a, T: 'a>: Iterator<Item = &'a mut [T]> + Sized {
             row.get_mut(start..end)
         })
     }
+
+    fn reserve_text(self, color: u32, (width, height): (usize, usize)) -> impl Iterator<Item = impl Iterator<Item = (&'a mut T, u32)>> {
+        let metrics = Metrics::new(height as f32 / FONT_LINE_HEIGHT_SCALE, height as f32);
+        let mut buffer = Buffer::new(unsafe { &mut FONT_SYSTEM }, metrics);
+
+        buffer.set_size(Some(width as f32), Some(height as f32));
+        buffer.set_text("> app: vscode", &Attrs::new().family(Family::Name("Iosevka Nerd Font")), Shaping::Advanced, None);
+        buffer.shape_until_scroll(unsafe { &mut FONT_SYSTEM }, true);
+
+        let mut scan_lines = vec![Vec::new(); height];
+        buffer.draw(
+            unsafe { &mut FONT_SYSTEM },
+            unsafe { &mut SWASH_CACHE },
+            Color(color),
+            |x, y, w, h, color| {
+                let a = color.a() as u32;
+                if a == 0 || x < 0 || y < 0 {
+                    return;
+                }
+
+                let packed = ((color.a() as u32) << 24)
+                    | ((color.r() as u32) << 16)
+                    | ((color.g() as u32) << 8)
+                    | (color.b() as u32);
+
+                for row_y in (y as usize)..(y as usize + h as usize).min(height) {
+                    scan_lines[row_y].push((x as usize, w as usize, packed));
+                }
+            }
+        );
+
+        self.zip(scan_lines).map(|(row, spans)| {
+            row.iter_mut().enumerate().filter_map(move |(col_idx, pixel)| {
+                spans
+                    .iter()
+                    .rev()
+                    .find(|&&(x, w, _)| col_idx >= x && col_idx < x + w)
+                    .map(|&(_, _, color)| (pixel, color))
+            })
+        })
+    }
+
 }
 
 impl<'a, T: 'a, I> Drawable<'a, T> for I where I: Iterator<Item = &'a mut [T]> {}
@@ -43,6 +92,20 @@ impl<'a, T: 'a, I> Drawable<'a, T> for I where I: Iterator<Item = &'a mut [T]> {
 fn raw(ptr: *mut u32) -> impl Iterator<Item = &'static mut [u32]> {
     unsafe { slice::from_raw_parts_mut::<u32>(ptr, (WIDTH * HEIGHT) as usize) }
         .chunks_exact_mut(WIDTH as usize)
+}
+
+fn alpha_blend(foreground: u32, background: u32) -> u32 {
+    let alpha = (foreground >> 24) & 0xFF;
+
+    if alpha == 255 { return foreground; }
+    if alpha == 0 { return background; }
+
+    let inv_alpha = 255 - alpha;
+    let red = (((foreground >> 16) & 0xFF) * alpha + ((background >> 16) & 0xFF) * inv_alpha) / 255;
+    let green = (((foreground >> 8) & 0xFF) * alpha + ((background >> 8) & 0xFF) * inv_alpha) / 255;
+    let blue = ((foreground & 0xFF) * alpha + (background & 0xFF) * inv_alpha) / 255;
+
+    (255 << 24) | (red << 16) | (green << 8) | blue
 }
 
 // NOTE: A little better. But now we've just abstracted the problem.
@@ -61,14 +124,13 @@ pub fn draw_textbox<'a, I: Iterator<Item = &'a mut [u32]>, F: Fn() -> I>(init: F
         .round_corners(border_radius - container_padding, (content_width, content_height))
         .for_each(|span| span.fill(0xFF17_1717));
 
-    // Cursor
-    let content_padding = 16;
-    let (_cursor_width, cursor_height) = (content_width - (2 * content_padding), content_height - (2 * content_padding));
-    let caret_width: usize = 2;
+    // Text
+    let content_padding = 18;
+    let (text_width, text_height) = (content_width - (2 * content_padding), content_height - (2 * content_padding));
     init()
         .pad(container_padding + content_padding, (width, height))
-        .slice(0..caret_width, 0..cursor_height)
-        .for_each(|span| span.fill(0xFFFF_FFFF));
+        .reserve_text(0xFFFF_FFFF, (text_width, text_height))
+        .for_each(|span| span.for_each(|(pixel, color)| *pixel = alpha_blend(color, *pixel)));
 }
 
 pub fn draw_listbox<'a, I: Iterator<Item = &'a mut [u32]>, F: Fn() -> I>(init: F, (width, height): (usize, usize)) {
@@ -90,6 +152,6 @@ pub fn draw_palette(ptr: *mut u32, (width, height): (usize, usize)) {
     let element_gap: usize = 20;
     let input_height = 80;
     let result_height = height - (input_height + element_gap);
-    draw_textbox(|| raw(ptr).skip(0).take(input_height), (width, input_height));
-    draw_listbox(|| raw(ptr).skip(input_height + element_gap).take(result_height), (width, result_height));
+    draw_textbox(|| raw(ptr).slice(0..width, 0..input_height), (width, input_height));
+    draw_listbox(|| raw(ptr).slice(0..width, input_height + element_gap..height), (width, result_height));
 }

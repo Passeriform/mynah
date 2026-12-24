@@ -8,6 +8,7 @@ name = "mynah"
 path = "src/main.rs"
 
 [dependencies]
+cosmic-text = { version = "0.19.0" }
 xkbcommon = { version = "0.8", features = ["wayland"] }
 rustix = { version = "1.1.7", features = ["fs", "mm", "shm"] }
 wayland-client = { git = "https://github.com/Smithay/wayland-rs.git" }
