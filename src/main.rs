@@ -1,4 +1,5 @@
 pub mod palette;
+pub mod canvas;
 
 use std::{mem, os::fd::AsFd, ptr::null_mut};
 
@@ -210,7 +211,7 @@ fn render_palette(surface: &WlSurface, state: &State, (width, height): (u32, u32
         .expect("Failed to create memory mapping")
     } as *mut u32;
 
-    palette::draw_palette(ptr, (width as usize, height as usize));
+    unsafe { palette::draw_palette(ptr, &state.search_text, (width as usize, height as usize)) };
 
     let pool = state.shared_memory.create_pool(
         owned_fd.as_fd(),
@@ -239,7 +240,7 @@ fn render_backdrop(
     state: &State,
     (width, height): (u32, u32),
 ) {
-    let buffer = state.spb_manager.create_u32_rgba_buffer(0, 0, 0, 0, &state.queue_handle, NoopIgnore);
+    let buffer = state.spb_manager.create_u32_rgba_buffer(0x4444_4444, 0x4444_4444, 0x4444_4444, 0x8888_8888, &state.queue_handle, NoopIgnore);
     viewport.set_destination(width as i32, height as i32);
     surface.attach(Some(&buffer), 0, 0);
     surface.damage_buffer(0, 0, 1, 1);
@@ -264,6 +265,25 @@ fn init() {
     let queue_handle = event_queue.handle();
     let global_list = GlobalList::init(&conn, &queue_handle).expect("Failed to init global list");
 
+    let spb_manager = global_list
+        .bind_singleton::<WpSinglePixelBufferManagerV1, _, _>(1..=1, &queue_handle, NoopIgnore)
+        .expect("Failed to bind single pixel buffer manager");
+    let viewporter = global_list
+        .bind_singleton::<WpViewporter, _, _>(1..=1, &queue_handle, NoopIgnore)
+        .expect("Failed to bind viewporter");
+
+    let layer_shell = global_list
+        .bind_singleton::<ZwlrLayerShellV1, _, _>(5..=5, &queue_handle, NoopIgnore)
+        .expect("Failed to bind layer shell");
+
+    let _seat = global_list
+        .bind_singleton::<wl_seat::WlSeat, _, _>(7..=7, &queue_handle, Data)
+        .expect("Failed to bind seat");
+
+    let shared_memory = global_list
+        .bind_singleton::<WlShm, _, _>(2..=2, &queue_handle, NoopIgnore)
+        .expect("Failed to bind shared memory");
+
     let compositor = global_list
         .bind_singleton::<WlCompositor, _, _>(6..=6, &queue_handle, NoopIgnore)
         .expect("Failed to bind compositor");
@@ -272,17 +292,12 @@ fn init() {
         .expect("Failed to bind subcompositor");
 
     let base_surface = compositor.create_surface(&queue_handle, NoopIgnore);
-    let ui_surface = compositor.create_surface(&queue_handle, NoopIgnore);
-    let ui_subsurface =
-        subcompositor.get_subsurface(&ui_surface, &base_surface, &queue_handle, NoopIgnore);
+    let base_viewport = viewporter.get_viewport(&base_surface, &queue_handle, NoopIgnore);
 
-    let layer_shell = global_list
-        .bind_singleton::<ZwlrLayerShellV1, _, _>(5..=5, &queue_handle, NoopIgnore)
-        .expect("Failed to bind layer shell");
     let layer_surface = layer_shell.get_layer_surface(
         &base_surface,
         None,
-        Layer::Top,
+        Layer::Overlay,
         "mynah",
         &queue_handle,
         Data,
@@ -291,24 +306,11 @@ fn init() {
     layer_surface.set_exclusive_zone(-1);
     layer_surface.set_keyboard_interactivity(KeyboardInteractivity::OnDemand);
 
+    let ui_surface = compositor.create_surface(&queue_handle, NoopIgnore);
+    let ui_subsurface =
+        subcompositor.get_subsurface(&ui_surface, &base_surface, &queue_handle, NoopIgnore);
+
     base_surface.commit();
-
-    let spb_manager = global_list
-        .bind_singleton::<WpSinglePixelBufferManagerV1, _, _>(1..=1, &queue_handle, NoopIgnore)
-        .expect("Failed to bind single pixel buffer manager");
-
-    let viewporter = global_list
-        .bind_singleton::<WpViewporter, _, _>(1..=1, &queue_handle, NoopIgnore)
-        .expect("Failed to bind viewporter");
-    let base_viewport = viewporter.get_viewport(&base_surface, &queue_handle, NoopIgnore);
-
-    global_list
-        .bind_all::<wl_seat::WlSeat, _, _>(7..=7, &queue_handle, |_| Data)
-        .expect("Failed to bind seat");
-
-    let shared_memory = global_list
-        .bind_singleton::<WlShm, _, _>(2..=2, &queue_handle, NoopIgnore)
-        .expect("Failed to bind shared memory");
 
     let mut state = State {
         running: true,
